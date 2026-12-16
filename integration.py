@@ -17,7 +17,8 @@ EXPECTED = [
 def snapshot():
     with closing(psycopg2.connect(os.environ["VENUE_DSN"])) as db, db.cursor() as cur:
         cur.execute("""
-            SELECT event_id, event_date::text, gross_cents, fees_cents, net_cents
+            SELECT event_id, to_char(event_date, 'YYYY-MM-DD'),
+                   gross_cents, fees_cents, net_cents
             FROM settlements ORDER BY event_id
         """)
         return cur.fetchall()
@@ -67,8 +68,18 @@ class SettlementTest(unittest.TestCase):
                 self.assertIn(reason, rejected.stdout)
                 self.assertEqual(snapshot(), before)
 
+            correction = source.read_text().replace("75000,1175000", "74000,1176000")
+            for value in ("2026-06-02 18:30:00", "today", "20260602", "2026-02-30"):
+                with self.subTest(event_date=value):
+                    candidate.write_text(correction.replace("2026-06-02", value))
+                    rejected = execute(candidate)
+                    self.assertEqual(rejected.returncode, 1, rejected.stdout)
+                    self.assertIn("Invalid event_date at row 3", rejected.stdout)
+                    self.assertNotIn("Pending HL-", rejected.stdout)
+                    self.assertEqual(snapshot(), before)
+
             # A valid correction must change HL-01, so a no-op loader cannot pass.
-            candidate.write_text(source.read_text().replace("75000,1175000", "74000,1176000"))
+            candidate.write_text(correction)
             corrected = execute(candidate)
             self.assertEqual(corrected.returncode, 0, corrected.stdout)
             self.assertEqual(snapshot(), [

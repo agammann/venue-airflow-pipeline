@@ -3,7 +3,7 @@ import logging
 import os
 import re
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from airflow.sdk import DAG, task
@@ -23,6 +23,13 @@ def extract():
     for line, row in enumerate(rows, start=2):
         if None in row or not all(row.values()):
             raise ValueError(f"Incomplete or oversized settlement at row {line}")
+        raw_date = row["event_date"]
+        try:
+            valid_date = date.fromisoformat(raw_date).isoformat() == raw_date
+        except ValueError:
+            valid_date = False
+        if not valid_date:
+            raise ValueError(f"Invalid event_date at row {line}")
         for field in amounts:
             if not re.fullmatch(r"[0-9]+", row[field]):
                 raise ValueError(f"Invalid {field} at row {line}")

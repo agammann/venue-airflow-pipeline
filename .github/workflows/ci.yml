@@ -45,7 +45,7 @@ jobs:
       - name: Exercise the Docker quick start
         run: |
           docker compose run --rm airflow
-          docker compose exec -T db psql -U postgres -c 'SELECT * FROM settlements ORDER BY event_id'
+          docker compose exec -T db psql -U postgres --csv -c 'SELECT * FROM settlements ORDER BY event_id' | diff -u settlements.csv -
       - name: Check rollback and replay from a second container
         run: docker compose run --rm airflow bash -ec 'airflow db migrate && python integration.py'
       - name: Remove disposable demo database
