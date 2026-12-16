@@ -1,0 +1,26 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  airflow:
+    image: apache/airflow:3.2.2-python3.11
+    depends_on:
+      db:
+        condition: service_healthy
+    working_dir: /demo
+    volumes:
+      - .:/demo:ro
+    environment:
+      VENUE_DSN: postgresql://postgres@db/postgres
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: /demo/dags
+    command: ["bash", "-ec", "airflow db migrate && python dags/venue.py"]
+networks:
+  default:
+    internal: true

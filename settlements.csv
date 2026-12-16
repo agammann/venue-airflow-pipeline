@@ -1,0 +1,3 @@
+event_id,event_date,gross_cents,fees_cents,net_cents
+HL-01,2026-06-01,1250000,75000,1175000
+HL-02,2026-06-02,840000,42000,798000

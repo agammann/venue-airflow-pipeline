@@ -1,0 +1,53 @@
+name: Settlement integration
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: python:3.11-bookworm
+    services:
+      db:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Run DAG, rollback and replay
+        env:
+          VENUE_DSN: postgresql://postgres@db/postgres
+        run: |
+          python -m pip install uv==0.13.9
+          uv venv --python 3.11
+          . .venv/bin/activate
+          uv pip install --exclude-newer 2026-06-02 -r requirements.txt
+          export AIRFLOW_HOME=/tmp/airflow AIRFLOW__CORE__LOAD_EXAMPLES=false
+          export AIRFLOW__CORE__DAGS_FOLDER="$PWD/dags"
+          airflow db migrate
+          python integration.py
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Exercise the Docker quick start
+        run: |
+          docker compose run --rm airflow
+          docker compose exec -T db psql -U postgres -c 'SELECT * FROM settlements ORDER BY event_id'
+      - name: Check rollback and replay from a second container
+        run: docker compose run --rm airflow bash -ec 'airflow db migrate && python integration.py'
+      - name: Remove disposable demo database
+        if: always()
+        run: docker compose down -v
