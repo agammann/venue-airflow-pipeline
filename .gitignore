@@ -1,2 +1,9 @@
 .venv/
 __pycache__/
+
+# Personal batch files, database configuration and local exports
+.env
+.env.*
+/settlements.csv
+/exports/
+*.log

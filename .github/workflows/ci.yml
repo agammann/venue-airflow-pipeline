@@ -42,12 +42,63 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Exercise the Docker quick start
+      - name: Verify public data, persistence, private import and schema isolation
+        shell: bash
         run: |
+          venue_psql() {
+            docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U postgres -d venue "$@"
+          }
+
+          check_public() {
+            venue_psql --csv -c 'SELECT * FROM merchandise ORDER BY event_date, event_name' |
+              diff -u data/merchandise.csv -
+            venue_psql --csv -c 'SELECT * FROM merchandise_reconciliation ORDER BY event_date, event_name' |
+              diff -u reports/reconciliation.csv -
+            key=$(venue_psql -Atc "SELECT pg_get_constraintdef(oid) FROM pg_constraint
+              WHERE conrelid = 'merchandise'::regclass AND contype = 'p'")
+            test "$key" = 'PRIMARY KEY (event_date, event_name)'
+          }
+
+          check_private() {
+            venue_psql --csv -c 'SELECT event_id, event_date, gross_cents, fees_cents, net_cents
+              FROM settlements ORDER BY event_id' | diff -u imports/settlements.csv -
+          }
+
           docker compose run --rm airflow
-          docker compose exec -T db psql -U postgres --csv -c 'SELECT * FROM settlements ORDER BY event_id' | diff -u settlements.csv -
-      - name: Check rollback and replay from a second container
-        run: docker compose run --rm airflow bash -ec 'airflow db migrate && python integration.py'
-      - name: Remove disposable demo database
+          check_public
+
+          # Recreate only the database container, without replaying the DAG.
+          docker compose down
+          docker compose up -d --wait db
+          check_public
+
+          has_settlements=$(venue_psql -Atc "SELECT to_regclass('public.settlements') IS NOT NULL")
+          if [ "$has_settlements" = t ]; then
+            test "$(venue_psql -Atc 'SELECT count(*) FROM settlements')" = 0
+          fi
+
+          # The first public event in cents, with tax and card fees combined.
+          git check-ignore -q imports/settlements.csv
+          cat > imports/settlements.csv <<'CSV'
+          event_id,event_date,gross_cents,fees_cents,net_cents
+          Professional Bull Riding,2015-01-16,1136000,109200,1026800
+          CSV
+          docker compose run --rm -e SETTLEMENTS=/imports/settlements.csv airflow
+          check_private
+          check_public
+
+          # Row versions expose writes even if a test restores the same values.
+          snapshot() {
+            venue_psql -Atc "SELECT nspname FROM pg_namespace WHERE nspname !~ '^pg_' ORDER BY nspname"
+            venue_psql -Atc 'SELECT tableoid, xmin FROM merchandise ORDER BY event_date, event_name'
+            venue_psql -Atc 'SELECT tableoid, xmin FROM settlements ORDER BY event_id'
+          }
+
+          snapshot > "$RUNNER_TEMP/before"
+          docker compose run --rm airflow bash -ec 'airflow db migrate && python integration.py'
+          snapshot | diff -u "$RUNNER_TEMP/before" -
+          check_public
+          check_private
+      - name: Remove disposable CI database
         if: always()
         run: docker compose down -v

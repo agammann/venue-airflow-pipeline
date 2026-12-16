@@ -1,10 +1,18 @@
 services:
   db:
     image: postgres:16
+    command: ["postgres", "-c", "listen_addresses="]
     environment:
+      POSTGRES_DB: venue
       POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - pgsocket:/var/run/postgresql
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      # The entrypoint also starts a temporary socket server during initdb.
+      test:
+        - CMD-SHELL
+        - test "$$(cat /proc/1/comm)" = postgres && pg_isready -h /var/run/postgresql -U postgres -d venue
       interval: 2s
       timeout: 3s
       retries: 30
@@ -13,14 +21,22 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    working_dir: /demo
+    working_dir: /pipeline
     volumes:
-      - .:/demo:ro
+      - ./dags:/pipeline/dags:ro
+      - ./integration.py:/pipeline/integration.py:ro
+      - ./data:/pipeline/data:ro
+      - ./reports:/pipeline/reports:ro
+      - ./imports:/imports:ro
+      - pgsocket:/var/run/postgresql:ro
     environment:
-      VENUE_DSN: postgresql://postgres@db/postgres
+      VENUE_DSN: postgresql://postgres@/venue?host=/var/run/postgresql
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
-      AIRFLOW__CORE__DAGS_FOLDER: /demo/dags
+      AIRFLOW__CORE__DAGS_FOLDER: /pipeline/dags
     command: ["bash", "-ec", "airflow db migrate && python dags/venue.py"]
 networks:
   default:
     internal: true
+volumes:
+  pgdata:
+  pgsocket:

@@ -1,5 +1,6 @@
 import csv
-import logging
+import hashlib
+import io
 import os
 import re
 from contextlib import closing
@@ -8,72 +9,135 @@ from pathlib import Path
 
 from airflow.sdk import DAG, task
 
-SOURCE = Path(__file__).resolve().parents[1] / "settlements.csv"
-LOG = logging.getLogger(__name__)
+SOURCE = Path(__file__).resolve().parents[1] / "data" / "merchandise.csv"
+MERCHANDISE = (
+    "event_date", "event_name", "cash_usd", "card_usd", "gross_usd", "tax_usd",
+    "card_fee_usd", "security_usd", "net_usd", "terms", "seller_usd", "arena_usd",
+)
+SETTLEMENTS = ("event_id", "event_date", "gross_cents", "fees_cents", "net_cents")
+
+REPORT_SQL = """
+    CREATE TABLE IF NOT EXISTS merchandise (
+        event_date date, event_name text,
+        cash_usd integer, card_usd integer, gross_usd integer, tax_usd integer,
+        card_fee_usd integer, security_usd integer, net_usd integer, terms text,
+        seller_usd integer, arena_usd integer,
+        PRIMARY KEY (event_date, event_name)
+    );
+    CREATE OR REPLACE VIEW merchandise_reconciliation AS
+    SELECT event_date, event_name, gross_usd, net_usd, arena_usd,
+           COALESCE(cash_usd, 0)::bigint + COALESCE(card_usd, 0)
+               - gross_usd AS tender_delta_usd,
+           gross_usd::bigint - COALESCE(tax_usd, 0) - COALESCE(card_fee_usd, 0)
+               - COALESCE(security_usd, 0) - net_usd AS net_delta_usd
+    FROM merchandise
+"""
+SETTLEMENT_SQL = """
+    CREATE TABLE IF NOT EXISTS settlements (
+        event_id text PRIMARY KEY,
+        event_date date NOT NULL,
+        gross_cents bigint NOT NULL CHECK (gross_cents >= 0),
+        fees_cents bigint NOT NULL CHECK (fees_cents >= 0),
+        net_cents bigint NOT NULL CHECK (net_cents >= 0),
+        CONSTRAINT net_matches CHECK (net_cents = gross_cents - fees_cents)
+    )
+"""
+
+
+def read_source():
+    path = os.environ.get("SETTLEMENTS")
+    if path is not None and not path.strip():
+        raise ValueError("Blank SETTLEMENTS path")
+    try:
+        return (SOURCE if path is None else Path(path)).read_bytes()
+    except OSError:
+        raise ValueError("Cannot read input file") from None
+
+
+def convert(field, value, line):
+    if field == "event_date":
+        try:
+            parsed = date.fromisoformat(value)
+            if parsed.isoformat() == value:
+                return parsed
+        except ValueError:
+            pass
+    elif field in ("event_id", "event_name", "terms"):
+        if value and value == value.strip() and value.isprintable():
+            return value
+    elif field.endswith("_usd") and value == "":
+        return None
+    elif re.fullmatch("[0-9]+", value):
+        digits = value.lstrip("0") or "0"
+        limit = 2**31 if field.endswith("_usd") else 2**63
+        if len(digits) <= 19 and int(digits) < limit:
+            return int(digits)
+    raise ValueError(f"Invalid {field} at row {line}")
+
+
+def parse(data, columns, key_size):
+    rows = {}
+    try:
+        reader = csv.reader(io.StringIO(data.decode("utf-8"), newline=""), strict=True)
+        if next(reader, None) != list(columns):
+            raise ValueError("Unexpected CSV header")
+        for line, values in enumerate(reader, 2):
+            if len(values) != len(columns):
+                raise ValueError(f"Wrong field count at row {line}")
+            row = tuple(convert(k, v, line) for k, v in zip(columns, values))
+            key = row[:key_size]
+            if key in rows:
+                raise ValueError(f"Duplicate event at row {line}")
+            rows[key] = row
+    except (UnicodeDecodeError, csv.Error):
+        raise ValueError("Malformed UTF-8 CSV") from None
+    if not rows:
+        raise ValueError("Empty batch")
+    return rows
+
+
+def upsert(cur, table, columns, key_size, rows):
+    # Identifiers come only from the two fixed layouts. Bind all input values.
+    fields = ", ".join(columns)
+    keys = ", ".join(columns[:key_size])
+    params = ", ".join(["%s"] * len(columns))
+    changes = ", ".join(f"{c} = EXCLUDED.{c}" for c in columns[key_size:])
+    cur.executemany(f"""
+        INSERT INTO {table} ({fields}) VALUES ({params})
+        ON CONFLICT ({keys}) DO UPDATE SET {changes}
+    """, list(rows.values()))
+    cur.execute(f"SELECT {fields} FROM {table} WHERE ({keys}) IN %s", (tuple(rows),))
+    if cur.rowcount != len(rows) or set(cur.fetchall()) != set(rows.values()):
+        raise ValueError("Stored batch differs from input")
 
 
 @task
 def extract():
-    with open(os.getenv("SETTLEMENTS", SOURCE), newline="", encoding="utf8") as f:
-        reader = csv.DictReader(f, strict=True)
-        amounts = ["gross_cents", "fees_cents", "net_cents"]
-        if reader.fieldnames != ["event_id", "event_date", *amounts]:
-            raise ValueError("Unexpected settlement header")
-        rows = list(reader)
-    for line, row in enumerate(rows, start=2):
-        if None in row or not all(row.values()):
-            raise ValueError(f"Incomplete or oversized settlement at row {line}")
-        raw_date = row["event_date"]
-        try:
-            valid_date = date.fromisoformat(raw_date).isoformat() == raw_date
-        except ValueError:
-            valid_date = False
-        if not valid_date:
-            raise ValueError(f"Invalid event_date at row {line}")
-        for field in amounts:
-            if not re.fullmatch(r"[0-9]+", row[field]):
-                raise ValueError(f"Invalid {field} at row {line}")
-            row[field] = int(row[field])
-    return rows
+    return hashlib.sha256(read_source()).hexdigest()
 
 
 @task(retries=1, retry_delay=timedelta(seconds=1))
-def settle(rows):
+def settle(digest):
     import psycopg2
 
-    with closing(psycopg2.connect(os.environ["VENUE_DSN"])) as db:
-        with db, db.cursor() as cur:
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS settlements (
-                    event_id text PRIMARY KEY,
-                    event_date date NOT NULL,
-                    gross_cents bigint NOT NULL CHECK (gross_cents >= 0),
-                    fees_cents bigint NOT NULL CHECK (fees_cents >= 0),
-                    net_cents bigint NOT NULL CHECK (net_cents >= 0),
-                    CONSTRAINT net_matches CHECK (net_cents = gross_cents - fees_cents)
-                )
-            """)
-            for row in rows:
-                cur.execute("""
-                    INSERT INTO settlements (event_id, event_date, gross_cents, fees_cents, net_cents)
-                    VALUES (%(event_id)s, %(event_date)s, %(gross_cents)s, %(fees_cents)s, %(net_cents)s)
-                    ON CONFLICT (event_id) DO UPDATE SET
-                        event_date = excluded.event_date,
-                        gross_cents = excluded.gross_cents,
-                        fees_cents = excluded.fees_cents,
-                        net_cents = excluded.net_cents
-                """, row)
-                LOG.info("Pending %s net_cents=%s", row["event_id"], row["net_cents"])
-
-            cur.execute("""
-                SELECT count(*), sum(net_cents) FROM settlements
-                WHERE event_id = ANY(%s) AND (event_id, event_date) IN
-                    (('HL-01', DATE '2026-06-01'), ('HL-02', DATE '2026-06-02'))
-            """, ([r["event_id"] for r in rows],))
-            count, net = cur.fetchone()
-            if count != 2 or len(rows) != count:
-                raise ValueError("Expected exactly both scheduled events")
-    LOG.info("Harbor Lights Arena committed events=%s net_cents=%s", count, net)
+    data = read_source()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("Input changed after extraction")
+    if "SETTLEMENTS" in os.environ:
+        table, columns, key_size, ddl = "settlements", SETTLEMENTS, 1, SETTLEMENT_SQL
+    else:
+        table, columns, key_size, ddl = "merchandise", MERCHANDISE, 2, REPORT_SQL
+    rows = parse(data, columns, key_size)
+    try:
+        with closing(psycopg2.connect(os.environ["VENUE_DSN"])) as db:
+            with db, db.cursor() as cur:
+                cur.execute(ddl)
+                upsert(cur, table, columns, key_size, rows)
+    except psycopg2.Error as exc:
+        # PostgreSQL error details can include the entire rejected row.
+        if exc.diag.constraint_name == "net_matches":
+            raise ValueError("Settlement violates net_matches") from None
+        raise RuntimeError("PostgreSQL load failed") from None
 
 
 with DAG("venue_settlements", start_date=datetime(2026, 6, 1, tzinfo=UTC),
