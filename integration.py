@@ -65,8 +65,11 @@ class VenueTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
 
-    def run_dag(self, source=None, error=None, root=ROOT):
+    def run_dag(self, source=None, error=None, root=ROOT, corrections=False):
         env = dict(os.environ, VENUE_DSN=self.dsn, AIRFLOW__CORE__DAGS_FOLDER=str(root / "dags"))
+        env.pop("ALLOW_CORRECTIONS", None)
+        if corrections:
+            env["ALLOW_CORRECTIONS"] = "1"
         if source is None:
             env.pop("SETTLEMENTS", None)
         else:
@@ -119,15 +122,15 @@ class VenueTest(unittest.TestCase):
         first, second = baseline
         path = self.tmp / "input.csv"
 
-        def check(batch, error=None, expected=baseline):
+        def check(batch, error=None, expected=baseline, corrections=False):
             write_csv(path, HEADER, batch)
-            self.run_dag(path, error)
+            self.run_dag(path, error, corrections=corrections)
             self.check_table("settlements", HEADER, expected)
 
         check(baseline)
         changed = (*first[:3], first[3] - 100, first[4] + 100)
         wrong = (*second[:4], second[4] + 1)
-        check([changed, wrong], "Settlement violates net_matches")
+        check([changed, wrong], "Settlement violates net_matches", corrections=True)
         check(baseline)
         for invalid, reason in [
             (first, "Duplicate event"),
@@ -145,8 +148,10 @@ class VenueTest(unittest.TestCase):
         self.run_dag("", "Blank SETTLEMENTS path")
         self.run_dag(self.tmp / "missing.csv", "Cannot read input file")
         self.check_table("settlements", HEADER, baseline)
-        check([changed], expected=[changed, second])
-        check(baseline)
+        corrected = [changed, second]
+        check([changed], expected=corrected, corrections=True)
+        check([("new", *first[1:]), *baseline], "Settlement differs", expected=corrected)
+        check(baseline, corrections=True)
 
 
 if __name__ == "__main__":

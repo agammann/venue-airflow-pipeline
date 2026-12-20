@@ -61,7 +61,13 @@ docker compose run --rm -e SETTLEMENTS=/imports/settlements.csv airflow
 docker compose exec -T db psql -U postgres -d venue --csv -c 'SELECT * FROM settlements ORDER BY event_date, event_id'
 ```
 
-The database uses `event_id` to match corrections. Replay the same file without duplicating rows, or submit just the events that changed. Omitted events remain in the table. Submit corrections in order. Replaying an older file can replace newer values. Keep the original exports for your records.
+Replaying identical rows is safe. Omitted events remain in the table. If an existing `event_id` has a different date or amount, the entire batch rolls back. To apply verified corrections, submit just the changed events and enable updates for that run.
+
+```sh
+docker compose run --rm -e SETTLEMENTS=/imports/settlements.csv -e ALLOW_CORRECTIONS=1 airflow
+```
+
+The CSV has no revision field. With `ALLOW_CORRECTIONS=1`, an older export can overwrite newer values. Check the export order and keep the originals.
 
 If the command fails, check the file path, header, dates, duplicate IDs and amounts. Correct the file and rerun the command. An explicitly supplied but invalid path cannot trigger the public import.
 

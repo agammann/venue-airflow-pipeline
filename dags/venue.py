@@ -102,12 +102,17 @@ def upsert(cur, table, columns, key_size, rows):
     keys = ", ".join(columns[:key_size])
     params = ", ".join(["%s"] * len(columns))
     changes = ", ".join(f"{c} = EXCLUDED.{c}" for c in columns[key_size:])
+    protect = table == "settlements" and os.environ.get("ALLOW_CORRECTIONS") != "1"
+    # Leave conflicts untouched and verify the whole batch before committing.
+    action = "NOTHING" if protect else f"UPDATE SET {changes}"
     cur.executemany(f"""
         INSERT INTO {table} ({fields}) VALUES ({params})
-        ON CONFLICT ({keys}) DO UPDATE SET {changes}
+        ON CONFLICT ({keys}) DO {action}
     """, list(rows.values()))
     cur.execute(f"SELECT {fields} FROM {table} WHERE ({keys}) IN %s", (tuple(rows),))
     if cur.rowcount != len(rows) or set(cur.fetchall()) != set(rows.values()):
+        if protect:
+            raise ValueError("Settlement differs from stored row. Review before setting ALLOW_CORRECTIONS=1")
         raise ValueError("Stored batch differs from input")
 
 
