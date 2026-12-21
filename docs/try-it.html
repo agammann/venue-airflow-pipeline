@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Venue settlement pipeline · Batch reconciliation</title>
+<style>
+* {box-sizing:border-box}
+:root {--ink:#112f3c; --sea:#006c61; --line:#c8d5d7; --mono:ui-monospace,Consolas,"Liberation Mono",monospace}
+body {margin:0; color:var(--ink); background:#eef3f3 radial-gradient(#d0dede .8px,transparent 1px) 0 0/18px 18px; font:16px/1.45 system-ui,sans-serif}
+header {background:white; border-bottom:1px solid var(--line)}
+nav,main {max-width:1080px; margin:auto; padding:0 26px}
+nav,.row {display:flex; align-items:center; justify-content:space-between; gap:12px}
+nav {min-height:68px}
+nav b {display:flex; align-items:center; gap:12px}
+a {color:var(--sea); text-underline-offset:4px; font-weight:600}
+button,select,input {color:inherit; background:white; font:inherit; border:1px solid #92a7ad; border-radius:6px; min-height:44px; padding:8px 13px}
+button,select,label {cursor:pointer}
+button {font-size:15px; font-weight:650}
+button:hover,select:hover {border-color:var(--sea); background:#e5f7f2}
+:focus-visible {outline:3px solid #1977dd; outline-offset:3px}
+h1,h2,h3,p {margin:0}
+h1,h2 {line-height:1.12; letter-spacing:-.045em}
+h1 {font-size:clamp(31px,4vw,46px)}
+h2 {font-size:30px}
+.kicker {color:var(--sea); font:700 14px/1.5 var(--mono); letter-spacing:.07em; text-transform:uppercase; margin-bottom:7px}
+.title {margin:39px 0 23px}
+.batch {display:grid; grid-template-columns:1.1fr 1fr; box-shadow:0 12px 30px #13344012; border-radius:13px; background:white}
+section,.receipt {padding:30px 34px; min-width:0}
+h3 {font-size:20px; letter-spacing:-.03em}
+small,.note {font-size:14px; color:#46616b}
+.amounts {display:flex; gap:14px; margin:18px 0; padding:15px 0; border-block:1px dashed #9ab3b8}
+.amounts div {flex:1; font-size:14px}
+.amounts b {display:block; font:600 clamp(15px,1.6vw,20px)/1.6 var(--mono); white-space:nowrap}
+.amounts div:last-child {color:var(--sea)}
+label {font-weight:600; font-size:15px}
+#pay {width:100%; font:600 26px var(--mono); height:54px; border:2px solid var(--sea); background:#f3fcf9; margin:6px 0 10px}
+.actions {display:flex; gap:8px}
+.actions button {flex:auto; padding-inline:6px}
+.actions button:first-child {background:var(--sea); color:white; border-color:var(--sea)}
+.actions button:first-child:hover {background:#064c49}
+.allow {display:flex; align-items:center; gap:10px; margin-top:15px; min-height:36px}
+input[type=checkbox] {accent-color:var(--sea); width:19px; height:19px; min-height:0; margin:0}
+.receipt {background:var(--ink); border-radius:0 13px 13px 0; color:white; --accent:#ffb293; display:flex; flex-direction:column; justify-content:center}
+.receipt[data-state=pass] {--accent:#70e6c5}
+.receipt .kicker,.receipt h2,#gap {color:var(--accent)}
+.receipt h2 {font-size:clamp(32px,4vw,46px)}
+.receipt p {margin:10px 0 16px; color:#e0edef}
+.check {padding:11px 0; border-top:1px dashed #53717c; display:flex; gap:4px 10px; flex-wrap:wrap; justify-content:space-between}
+.check b {font-family:var(--mono); font-size:15px; overflow-wrap:anywhere}
+#outcome {background:#ffffff10; padding:12px; margin-top:10px; font-weight:650; border-left:3px solid var(--accent)}
+.context {margin:16px 0 28px}
+#arena {font-weight:600; margin-bottom:6px}
+#detail:not(:empty) {margin-bottom:8px}
+.report {background:white; border:1px solid var(--line); border-radius:12px}
+select {width:min(100%,345px); text-overflow:ellipsis}
+.figures {display:grid; grid-template-columns:1fr 1fr; gap:32px; margin:20px 0}
+.figures div {border-top:1px solid var(--line); padding-top:12px}
+.figures b {font:700 20px var(--mono)}
+.figures p {font-family:var(--mono); font-size:15px; margin-top:6px}
+footer {margin:18px 0 38px; display:flex; gap:22px; flex-wrap:wrap; font-size:14px}
+@media(max-width:850px) {
+  nav,main {padding:0 16px}
+  section,.receipt {padding:21px}
+  .batch,.figures {grid-template-columns:1fr}
+  .receipt {border-radius:0 0 12px 12px}
+  .figures {gap:14px}
+  .report>.row {display:block}
+  select {width:100%; margin-top:14px}
+  .title {margin:21px 0 16px}
+  .amounts {margin:12px 0; padding:10px 0; gap:6px}
+  .receipt p {margin:6px 0 12px}
+}
+@media(max-width:480px) {
+  nav {min-height:58px; gap:6px}
+  nav b {gap:7px; font-size:15px}
+  nav a,button {font-size:14px}
+  h1 {font-size:27px}
+  section,.receipt {padding:18px 15px}
+  .amounts b {font-size:15px}
+  .actions {gap:5px}
+  .allow {margin-top:8px}
+}
+@media(max-width:365px) {
+  .amounts {display:block}
+  .amounts div {display:flex; justify-content:space-between}
+  .actions {flex-wrap:wrap}
+}
+</style>
+<header><nav><b>
+<svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="#006c61" stroke-width="2.6">
+<path d="M6 8h7l6 8h7M6 24h7l6-8"/><g fill="white"><circle cx="6" cy="8" r="4"/><circle cx="6" cy="24" r="4"/><circle cx="26" cy="16" r="4"/></g>
+</svg>Venue settlement pipeline</b><a href="https://github.com/agammann/venue-airflow-pipeline">GitHub</a></nav></header>
+<main>
+<div class="row title">
+  <div><div class="kicker">Simulated import</div><h1>Reconcile a batch</h1></div>
+  <button id="reset">Reset</button>
+</div>
+<div class="batch">
+  <section>
+    <h3>Eric Church</h3>
+    <small>29 Jan 2015 · Row 2 of 2</small>
+    <div class="amounts">
+      <div>Gross<b>$95,616.00</b></div>
+      <div>Less fees<b>$10,439.00</b></div>
+      <div>Expected net<b>$85,177.00</b></div>
+    </div>
+    <label for="pay">Reported net payout (USD)</label>
+    <input id="pay" value="85177.01" inputmode="decimal" autocomplete="off" aria-describedby="why">
+    <div class="actions">
+      <button id="balance">Use expected</button>
+      <button id="under">1¢ under</button>
+      <button id="over">1¢ over</button>
+    </div>
+    <label class="allow"><input id="allow" type="checkbox" checked>Allow corrections to stored rows</label>
+    <p class="note">Row 1 · Professional Bull Riding has a proposed $1.00 fee reduction. Its net rises from $10,268.00 to $10,269.00.</p>
+  </section>
+  <div class="receipt" id="receipt" aria-live="polite" aria-atomic="true">
+    <div class="kicker">Batch result</div>
+    <h2 id="status"></h2>
+    <p id="why"></p>
+    <div class="check">Row 1 · Net check <b id="first">Pass</b></div>
+    <div class="check">Row 2 · Net check <b id="gap"></b></div>
+    <div class="check">Stored row check <b id="protect"></b></div>
+    <div id="outcome"></div>
+  </div>
+</div>
+<p class="context">This local simulation uses the two sales records from the <a href="https://github.com/agammann/venue-airflow-pipeline/blob/35d097ad392767da369cc4d54134bf1bf15b7f9d/integration.py">integration test</a>. Each edit starts from the original rows. Payout means net sales after deductions. The published arena share is separate. No payments or database writes occur.</p>
+
+<section class="report">
+  <div class="row">
+    <div><div class="kicker">Public report · Read only</div><h2>Spokane Arena, 2015</h2></div>
+    <select id="event" aria-label="Public merchandise event"></select>
+  </div>
+  <div aria-live="polite" aria-atomic="true">
+    <div class="figures">
+      <div>
+        <span class="row">Tender difference <b id="tender"></b></span>
+        <small>Cash + card − gross</small><p id="sales"></p>
+      </div>
+      <div>
+        <span class="row">Net difference <b id="net"></b></span>
+        <small>Gross − tax − card fee − security − net</small><p id="deductions"></p>
+      </div>
+    </div>
+    <p id="arena"></p><p id="detail"></p>
+  </div>
+  <p class="note">Whole USD · 15 rows balance, 9 differ and 2 lack sales figures. Missing components count as zero in the math. The 26 arena shares total $150,056, $2 below the printed total.</p>
+</section>
+<footer>
+<a href="https://github.com/agammann/venue-airflow-pipeline/blob/35d097ad392767da369cc4d54134bf1bf15b7f9d/reports/reconciliation.csv">Reconciliation CSV</a>
+<a href="https://github.com/agammann/venue-airflow-pipeline/blob/35d097ad392767da369cc4d54134bf1bf15b7f9d/data/README.md">Source notes</a>
+<a href="https://github.com/agammann/venue-airflow-pipeline/blob/35d097ad392767da369cc4d54134bf1bf15b7f9d/dags/venue.py">DAG checks</a>
+</footer>
+</main>
+<script>
+'use strict';
+const get = id => document.getElementById(id);
+const put = (id, text) => get(id).textContent = text;
+const pay = get('pay');
+
+// Convert a dollar entry to the DAG's unsigned range within a signed bigint.
+function cents(value) {
+  if (!/^[0-9]+(?:\.[0-9]{1,2})?$/.test(value)) return null;
+  const [whole, fraction = ''] = value.split('.');
+  const digits = (whole + fraction.padEnd(2, '0')).replace(/^0+/, '');
+  if (digits.length > 19) return null;
+  const n = BigInt(digits || '0');
+  return n < 2n ** 63n ? n : null;
+}
+function dollars(n) {
+  return '$' + (n / 100n).toLocaleString('en-US') + '.' + String(n % 100n).padStart(2,'0');
+}
+function check() {
+  const amount = cents(pay.value);
+  const allowed = get('allow').checked;
+  const difference = amount === null ? null : amount - (9561600n - 1043900n);
+  const passes = difference === 0n && allowed;
+  pay.setAttribute('aria-invalid', String(amount === null));
+  get('receipt').dataset.state = passes ? 'pass' : 'stop';
+  put('first', amount === null ? 'Not run' : 'Pass');
+  put('protect', difference !== 0n ? 'Not reached' : allowed ? 'Correction allowed' : 'Conflict');
+  put('gap', difference === null ? 'Not run' : !difference ? 'Pass' :
+    'Fail · ' + dollars(difference < 0n ? -difference : difference) + (difference > 0n ? ' over' : ' under'));
+  put('status', amount === null ? 'Invalid amount' : passes ? 'Balanced batch' : 'Batch rollback');
+  if (amount === null) {
+    put('why', 'Use nonnegative USD up to $92,233,720,368,547,758.07 with at most two decimal places and no commas or symbols.');
+  } else if (difference) {
+    put('why', 'Eric Church fails net_matches. The payout must equal gross minus fees to the cent.');
+  } else if (!allowed) {
+    put('why', 'Both rows balance, but row 1 differs from its stored values. Corrections are off.');
+  } else {
+    put('why', 'Both payouts equal gross minus fees. The first correction can commit and the second row stays identical.');
+  }
+  put('outcome', passes ? 'Row 1 would update to $10,269.00' : 'No changes · Row 1 stays at $10,268.00');
+}
+
+// Published merchandise fields in whole USD. Keep missing sales distinct from zero.
+const events = [
+  ["01-16", "Professional Bull Riding", 6786, 4574, 11360, 909, 183, null, 10268, 2259],
+  ["01-29", "Eric Church", 45971, 49646, 95616, 7653, 1986, 800, 85177, 10130],
+  ["02-12", "Miranda Lambert", 50206, 60464, 110670, 8858, 2419, null, 99394, 11810],
+  ["02-17", "Globetrotters", 14090, 12165, 26255, 2101, 426, null, 23728, 3796],
+  ["03-07", "State B BB", 58750, null, 58750, 4702, null, null, 54048, 8107],
+  ["03-15", "Rock & Worship Road Show", null, null, null, null, null, null, null, 8499],
+  ["03-28", "NCAA", 18936, 20888, 39824, 3187, 836, null, 35801, 4296],
+  ["04-04", "Shock", 14391, null, 14391, null, null, null, 6891, 345],
+  ["04-24", "Jason Aldean", 52289, 44301, 96590, 7731, 1772, null, 87087, 10336],
+  ["04-25", "Shock", 9481, null, 9481, null, null, null, 1981, 99],
+  ["04-27", "Volbeat", 19955, 15090, 35045, 2805, 604, null, 31637, 3778],
+  ["05-03", "Cirque du Soleil Varekai", 8028, 17894, 25922, 2075, 626, null, 23221, 3447],
+  ["05-08", "Shock", 11151, null, 11151, null, null, null, 3651, 183],
+  ["05-15", "Luke Bryan", 61507, 62788, 124295, 9948, 2198, null, 112149, 13430],
+  ["05-16", "Shock", 12179, null, 12179, null, null, null, 4679, 234],
+  ["05-29", "Eagles", 50964, 75191, 126155, 10097, 2632, null, 113426, 13346],
+  ["06-13", "Teresa Caputo", 8600, null, 8600, 688, null, null, 7912, 946],
+  ["07-25", "Shock", 8558, null, 8558, null, null, null, 1058, 53],
+  ["09-03", "Tim McGraw", 25204, 46654, 71858, 5751, 1633, null, 64474, 7662],
+  ["09-12", "Shania Twain", 24615, 33380, 57995, 4642, 1168, null, 52185, 6235],
+  ["09-13", "Five Finger Death Punch", 40288, 35382, 75670, 6056, 1238, null, 68375, 7991],
+  ["09-30", "Def Leppard", 50248, 69627, 119875, 9594, 2437, null, 107844, 12890],
+  ["10-02", "Neil Young", 12459, 19966, 32425, 2595, 699, null, 29131, 3355],
+  ["10-20", "Slipknot", 24871, 19514, 44385, 3552, 683, null, 40150, 6802],
+  ["11-15", "Winter Jam Spectacular", null, null, null, null, null, null, null, 8690],
+  ["11-27", "Trans-Siberian Orchestra", 5598, 9622, 15220, 1218, 337, null, 13665, 1337]
+];
+const picker = get('event');
+for (const [day,name] of events) {
+  const date = new Date('2015-' + day + 'T12:00:00');
+  picker.add(new Option(date.toLocaleDateString('en-US',{month:'short',day:'numeric'}) + ' · ' + name));
+}
+const usd = n => '$' + Math.abs(n).toLocaleString('en-US');
+const signed = n => (n > 0 ? '+' : n < 0 ? '−' : '') + usd(n);
+function reconcile([day,name,cash,card,gross,tax,fee,security,net,arena]) {
+  const tender = gross == null ? null : (cash ?? 0) + (card ?? 0) - gross;
+  const delta = gross == null || net == null ? null : gross - (tax ?? 0) - (fee ?? 0) - (security ?? 0) - net;
+  put('tender', tender === null ? '—' : signed(tender));
+  put('net', delta === null ? '—' : signed(delta));
+  put('sales', tender === null ? 'Buyout · No gross sales figure' :
+    usd(cash ?? 0) + ' + ' + usd(card ?? 0) + ' − ' + usd(gross));
+  put('deductions', delta === null ? 'Buyout · No net sales figure' :
+    [gross,tax,fee,security,net].map(n => usd(n ?? 0)).join(' − '));
+  put('arena', name + ' · ' + usd(arena) + ' due to the arena as reported.');
+  put('detail', name === 'Shock' ? 'The report gives no explanation for the $7,500 gap. No extra deduction is assumed.' : '');
+}
+function setPay(value) {
+  pay.value = value;
+  check();
+}
+function reset() {
+  get('allow').checked = true;
+  setPay('85177.01');
+  picker.selectedIndex = 1;
+  reconcile(events[1]);
+}
+pay.oninput = check;
+get('allow').onchange = check;
+get('under').onclick = () => setPay('85176.99');
+get('over').onclick = () => setPay('85177.01');
+get('balance').onclick = () => setPay('85177.00');
+picker.onchange = () => reconcile(events[picker.selectedIndex]);
+get('reset').onclick = reset;
+reset();
+</script>
+</html>

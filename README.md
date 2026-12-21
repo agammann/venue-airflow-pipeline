@@ -4,6 +4,8 @@
 
 Load event settlements into PostgreSQL with Apache Airflow. If a payout fails the balance check, PostgreSQL rolls back the entire batch. You can [import your own CSV](#import-your-own-settlements) on the first run or explore [26 published Spokane Arena merchandise records](data/merchandise.csv). The two workflows write to separate tables.
 
+**[Reconcile a sample payout](https://project-demos.alx21.chatgpt.site/venue-airflow-pipeline/)** · [Demo source](https://github.com/agammann/venue-airflow-pipeline/blob/main/docs/try-it.html)
+
 ## Explore the public report
 
 **[Open the reconciliation CSV](reports/reconciliation.csv)** to see the results without installing anything. The [Spokane Public Facilities District's 2015 report](https://www.spokanepfd.org/documents/2015yer.pdf#page=26) lists merchandise sales and the amount due to the arena for each event.
