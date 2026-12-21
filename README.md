@@ -50,11 +50,13 @@ docker compose exec -T db psql -U postgres -d venue --csv -c 'SELECT * FROM merc
 event_id,event_date,gross_cents,fees_cents,net_cents
 ```
 
+Enter all three amounts as nonnegative integers in US cents, using digits only. The largest accepted value is 9,223,372,036,854,775,807.
+
 | Field | Required value |
 | --- | --- |
 | `event_id` | A stable, case-sensitive identifier unique in this batch. No blank values, outer spaces or control characters. Include the venue in the ID if sources reuse identifiers. |
 | `event_date` | Calendar date in `YYYY-MM-DD` format. Multiple events can share a date. |
-| `gross_cents` | Gross amount as a nonnegative integer in US cents. |
+| `gross_cents` | Gross amount in US cents. |
 | `fees_cents` | Total deductions from gross, in cents. |
 | `net_cents` | Actual reported net amount, in cents. It must equal gross minus deductions. |
 
@@ -90,10 +92,10 @@ uv pip install --exclude-newer 2026-06-02 -r requirements.txt
 export AIRFLOW_HOME="$(mktemp -d)" AIRFLOW__CORE__LOAD_EXAMPLES=false
 export AIRFLOW__CORE__DAGS_FOLDER="$PWD/dags"
 airflow db migrate
-SETTLEMENTS="$PWD/imports/settlements.csv" python dags/venue.py
+python dags/venue.py
 ```
 
-Omit `SETTLEMENTS` entirely to load the public snapshot. The command runs the Airflow tasks with `dag.test()` and local metadata. It does not start a scheduler. For a managed Airflow deployment, give the workers access to the same input file and database. The DAG runs on demand.
+With `SETTLEMENTS` unset, this loads the public snapshot. To import your own file, follow the [CSV instructions](#import-your-own-settlements) and run `SETTLEMENTS="$PWD/imports/settlements.csv" python dags/venue.py` in the same shell. The command runs the Airflow tasks with `dag.test()` and local metadata. It does not start a scheduler. For a managed Airflow deployment, give the workers access to the same input file and database. The DAG runs on demand.
 
 ## Verify rollback and replay
 

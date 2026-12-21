@@ -70,8 +70,10 @@ def convert(field, value, line):
     elif re.fullmatch("[0-9]+", value):
         digits = value.lstrip("0") or "0"
         limit = 2**31 if field.endswith("_usd") else 2**63
-        if len(digits) <= 19 and int(digits) < limit:
-            return int(digits)
+        if len(digits) <= 19:
+            amount = int(digits)
+            if amount < limit:
+                return amount
     raise ValueError(f"Invalid {field} at row {line}")
 
 
@@ -103,7 +105,6 @@ def upsert(cur, table, columns, key_size, rows):
     params = ", ".join(["%s"] * len(columns))
     changes = ", ".join(f"{c} = EXCLUDED.{c}" for c in columns[key_size:])
     protect = table == "settlements" and os.environ.get("ALLOW_CORRECTIONS") != "1"
-    # Leave conflicts untouched and verify the whole batch before committing.
     action = "NOTHING" if protect else f"UPDATE SET {changes}"
     cur.executemany(f"""
         INSERT INTO {table} ({fields}) VALUES ({params})
