@@ -112,7 +112,8 @@ footer {margin:18px 0 38px; display:flex; gap:22px; flex-wrap:wrap; font-size:14
       <button id="over">1¢ over</button>
     </div>
     <label class="allow"><input id="allow" type="checkbox" checked>Allow corrections to stored rows</label>
-    <p class="note">Row 1 · Professional Bull Riding has a proposed $1.00 fee reduction. Its net rises from $10,268.00 to $10,269.00.</p>
+    <p class="note">Row 1 · Professional Bull Riding has a proposed $1.00 fee reduction. Its expected net rises from $10,268.00 to $10,269.00.</p>
+    <label for="firstPay">Row 1 · Reported net payout (USD)</label><input id="firstPay" value="10269.00" inputmode="decimal" autocomplete="off" aria-describedby="why">
   </section>
   <div class="receipt" id="receipt" aria-live="polite" aria-atomic="true">
     <div class="kicker">Batch result</div>
@@ -174,16 +175,21 @@ function check() {
   const amount = cents(pay.value);
   const allowed = get('allow').checked;
   const difference = amount === null ? null : amount - (9561600n - 1043900n);
-  const passes = difference === 0n && allowed;
+  const firstAmount = cents(get('firstPay').value);
+  const firstDifference = firstAmount === null ? null : firstAmount - 1026900n;
+  const passes = difference === 0n && firstDifference === 0n && allowed;
   pay.setAttribute('aria-invalid', String(amount === null));
   get('receipt').dataset.state = passes ? 'pass' : 'stop';
-  put('first', amount === null ? 'Not run' : 'Pass');
-  put('protect', difference !== 0n ? 'Not reached' : allowed ? 'Correction allowed' : 'Conflict');
+  get('firstPay').setAttribute('aria-invalid', String(firstAmount === null));
+  put('first', firstDifference === null ? 'Not run' : firstDifference === 0n ? 'Pass' : 'Fail · ' + dollars(firstDifference < 0n ? -firstDifference : firstDifference) + (firstDifference > 0n ? ' over' : ' under'));
+  put('protect', difference !== 0n || firstDifference !== 0n ? 'Not reached' : allowed ? 'Correction allowed' : 'Conflict');
   put('gap', difference === null ? 'Not run' : !difference ? 'Pass' :
     'Fail · ' + dollars(difference < 0n ? -difference : difference) + (difference > 0n ? ' over' : ' under'));
-  put('status', amount === null ? 'Invalid amount' : passes ? 'Balanced batch' : 'Batch rollback');
-  if (amount === null) {
+  put('status', amount === null || firstAmount === null ? 'Invalid amount' : passes ? 'Balanced batch' : 'Batch rollback');
+  if (amount === null || firstAmount === null) {
     put('why', 'Use nonnegative USD up to $92,233,720,368,547,758.07 with at most two decimal places and no commas or symbols.');
+  } else if (firstDifference) {
+    put('why', 'Professional Bull Riding fails net_matches. The whole batch rolls back, including the otherwise valid second row.');
   } else if (difference) {
     put('why', 'Eric Church fails net_matches. The payout must equal gross minus fees to the cent.');
   } else if (!allowed) {
@@ -191,7 +197,7 @@ function check() {
   } else {
     put('why', 'Both payouts equal gross minus fees. The first correction can commit and the second row stays identical.');
   }
-  put('outcome', passes ? 'Row 1 would update to $10,269.00' : 'No changes · Row 1 stays at $10,268.00');
+  put('outcome', passes ? 'Both rows commit · Row 1 updates to $10,269.00; Row 2 remains $85,177.00' : 'No changes · Row 1 stays at $10,268.00; Row 2 stays at $85,177.00');
 }
 
 // Published merchandise fields in whole USD. Keep missing sales distinct from zero.
@@ -248,11 +254,12 @@ function setPay(value) {
 }
 function reset() {
   get('allow').checked = true;
+  get('firstPay').value = '10269.00';
   setPay('85177.01');
   picker.selectedIndex = 1;
   reconcile(events[1]);
 }
-pay.oninput = check;
+pay.oninput = get('firstPay').oninput = check;
 get('allow').onchange = check;
 get('under').onclick = () => setPay('85176.99');
 get('over').onclick = () => setPay('85177.01');
